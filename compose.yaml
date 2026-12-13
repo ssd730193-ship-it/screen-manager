@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: screens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localpg}
+      POSTGRES_DB: screens
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "screens", "-d", "screens"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mongo:
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: screens
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-localmongo}
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "mongo", "--eval", "db.adminCommand({ping: 1}).ok"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgres://screens:${POSTGRES_PASSWORD:-localpg}@postgres:5432/screens?sslmode=disable
+      MONGO_URL: mongodb://screens:${MONGO_PASSWORD:-localmongo}@mongo:27017/?authSource=admin
+    ports:
+      - "127.0.0.1:${SCREEN_PORT:-8081}:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:
+  mongodata:
