@@ -2,62 +2,6 @@
 
 Сервис для управления экранами приложения магазина. Редактор задаёт порядок блоков и публикует экран, а клиент получает JSON и отрисовывает знакомые ему типы компонентов. Например, чтобы поднять баннер над кнопкой, достаточно переставить два объекта в массиве и опубликовать новую версию.
 
-## Запуск
-
-Из корня проекта выполните
-
-```sh
-docker compose up -d --build --wait
-```
-
-API слушает [localhost:8081](http://localhost:8081/health). При запуске Go-сервис применяет миграции PostgreSQL через golang-migrate и создаёт индексы MongoDB. Запрос `GET /health` проверяет доступность обеих баз. При остановке через `docker compose down` данные остаются в именованных томах.
-
-Compose рассчитан на локальную разработку. Порты баз закрыты для хоста. В `.env` можно задать `SCREEN_PORT`, а до первого запуска также `POSTGRES_PASSWORD` и `MONGO_PASSWORD`. Для паролей баз используйте символы, допустимые в URL без экранирования. Регистрация открыта. Для доступа извне потребуются HTTPS и ограничение регистрации редакторов.
-
-### Запуск без Docker
-
-Установите Go 1.27 и запустите PostgreSQL и MongoDB. Выделите для проекта отдельную базу PostgreSQL, например `screens`. Пользователь должен иметь право создавать таблицы. В MongoDB сервис использует базу `screen_manager`. Укажите свои строки подключения и запустите сервер из корня проекта.
-
-```powershell
-$env:DATABASE_URL = 'postgres://screens:password@127.0.0.1:5432/screens?sslmode=disable'
-$env:MONGO_URL = 'mongodb://127.0.0.1:27017/'
-go run ./cmd/server
-```
-
-При прямом запуске сервер слушает порт 8081 на всех интерфейсах. Для локальной работы ограничьте внешний доступ к порту.
-
-## От черновика до публикации
-
-Пример для PowerShell. При повторном запуске используйте существующую учётную запись и новый `slug`.
-
-```powershell
-$api = 'http://localhost:8081/api/v1'
-$login = 'editor'
-$password = 'example123'
-$user = @{username = $login; password = $password} | ConvertTo-Json
-Invoke-RestMethod "$api/register" -Method Post -ContentType 'application/json' -Body $user
-
-$basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${login}:$password"))
-$headers = @{Authorization = "Basic $basic"}
-$body = @'
-{
-  "slug": "home",
-  "components": [
-    {"type":"banner", "text":"Weekend sale", "imageUrl":"/images/sale.jpg"},
-    {"type":"button", "text":"Shop now", "url":"/catalog"},
-    {"type":"text", "text":"New arrivals"}
-  ]
-}
-'@
-$draft = Invoke-RestMethod "$api/screens" -Method Post -Headers $headers -ContentType 'application/json' -Body $body
-$path = "$api/screens/$($draft.id)"
-$headers['If-Match'] = '"'+$draft.revision+'"'
-$published = Invoke-RestMethod "$path/publish" -Method Post -Headers $headers
-Invoke-RestMethod "$api/layouts/home" | ConvertTo-Json -Depth 5
-```
-
-До публикации `/layouts/home` возвращает 404. После неё клиент получает номер версии, время публикации и три блока в порядке из примера. Приложение само открывает ссылки и загружает картинки. Сервис хранит только конфигурации.
-
 ## HTTP API
 
 Базовый путь — `/api/v1`. Регистрация и получение опубликованного экрана доступны без авторизации. Остальные методы используют HTTP Basic. Редактор видит только свои экраны.
@@ -107,15 +51,3 @@ Invoke-RestMethod "$api/layouts/home" | ConvertTo-Json -Depth 5
 - PostgreSQL хранит UUID редакторов, уникальные имена и хеши паролей bcrypt. UUID связывает учётную запись с её экранами.
 - MongoDB хранит черновик и историю в одном документе. Это позволяет атомарно заменить экран без транзакции между базами. Ограничения на число версий и размер компонентов сдерживают рост документа.
 - Уникальный индекс по `slug` обслуживает клиентский запрос. Составной индекс по `owner` и `slug` используется для списка экранов. В ответ списка не загружаются компоненты и история.
-
-## Разработка
-
-Нужен Go 1.27. Команды запускаются из корня проекта.
-
-```sh
-go test ./...
-go vet ./...
-go build ./...
-```
-
-Маршруты и обработчики находятся в [internal/api](internal/api), правила публикации и запросы MongoDB в [internal/screen](internal/screen), регистрация и проверка пароля в [internal/auth](internal/auth).
